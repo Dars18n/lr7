@@ -1,0 +1,61 @@
+# LR7 Unisex Salon
+
+Website, online booking and owner dashboard in one program. It needs [Node.js](https://nodejs.org) 24 or newer and nothing else: there are no packages to install.
+
+## Start it
+
+```
+npm start
+```
+
+- Website: http://localhost:3000
+- Dashboard: http://localhost:3000/admin
+
+The first time you open the dashboard it asks for a setup code. The code is in `data\setup-code.txt`. Choose your own password there. If you forget it later, run `npm run set-password`.
+
+To try the dashboard with invented customers, run `npm run demo` and open http://localhost:3100/admin (password `demo-salon-only`). It uses its own data, follows this computer's clock and starts fresh each time.
+
+To show how it works, put http://localhost:3100/book and the practice dashboard in two windows side by side. Book an appointment in one, and it appears in the other within a few seconds.
+
+## Before you open to customers
+
+The site is in **preview**: it shows a notice, asks search engines to stay away and includes labelled sample reviews. Replace these in the dashboard, then turn preview off in Settings.
+
+| What | Where it came from | Where to change it |
+| --- | --- | --- |
+| Address, phone, email, Instagram, hours | The reference page. The phone number is a fictional 555 number | Settings, Hours |
+| Time zone (New York), currency (USD), country code (1) | Chosen to match that address | Settings |
+| Four prices and durations | The reference page | Services |
+| All other prices, durations and descriptions | Placeholders | Services |
+| Photos | Free stock from Unsplash, loaded from their servers | Services, Website |
+| About text, "Why guests choose LR7", common questions | Drafted for you. Check that every statement is true | Website. The "Why" text is in `server/pages.js` |
+
+Real reviews come from customers: once you mark an appointment completed, their booking page lets them write one, and you choose whether to publish it.
+
+## WhatsApp or SMS messages
+
+Until a provider is connected, messages are written and listed under Messages, but **not sent**. Copy `.env.example` to `.env`, fill in one provider, and restart.
+
+- **SMS through Twilio:** `NOTIFY_PROVIDER=twilio-sms`, plus the account SID, auth token and sending number.
+- **WhatsApp through Twilio:** `NOTIFY_PROVIDER=twilio-whatsapp`, plus the same three and approved templates.
+- **WhatsApp Cloud API from Meta:** `NOTIFY_PROVIDER=meta-whatsapp`, plus the token, phone number ID and approved templates.
+
+WhatsApp only lets a business write first with an approved template. Create one for each `TEMPLATE_...` line in `.env`, with these variables in this order:
+
+- Customer templates (`CONFIRMED`, `RECEIVED`, `REMINDER`, `RESCHEDULED`, `CANCELLED`, `DECLINED`): 1 name, 2 salon, 3 service, 4 date, 5 time, 6 address, 7 reference, 8 link to the booking.
+- `OWNER_NEW`: 1 name, 2 phone, 3 service, 4 date, 5 time, 6 reference.
+- `OWNER_REQUEST`: the same six, then 7 what they asked for.
+
+Example for `CONFIRMED`: *Hello {{1}}, your appointment at {{2}} is confirmed. Service: {{3}}. Date: {{4}}. Time: {{5}}. Address: {{6}}. Reference: {{7}}. View or change it: {{8}} We look forward to seeing you.*
+
+Add your own number in Settings to get a message for every booking. Reminders go out 24 and 2 hours before by default, and only while the program is running.
+
+## Putting it online
+
+Use a host that runs Node.js 24 all the time and keeps its disk, such as a small virtual server. Run **one** copy, behind HTTPS. In `.env` set `PUBLIC_URL` to your real address, and `TRUST_PROXY=1` if a proxy sits in front.
+
+Everything is in the `data` folder (bookings, customers, uploaded photos). Back it up daily with the program stopped, and never put it or `.env` in a public place.
+
+## Tests
+
+`npm test`

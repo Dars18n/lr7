@@ -1,0 +1,15 @@
+{
+  "name": "lr7-salon",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "LR7 Unisex Salon: website, online booking and owner dashboard",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "demo": "node scripts/demo.js",
+    "test": "node --test --test-reporter=spec \"test/*.test.js\"",
+    "set-password": "node scripts/set-password.js"
+  }
+}
