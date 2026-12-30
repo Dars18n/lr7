@@ -1,10 +1,11 @@
 // Messages are written to the database in the same transaction as the booking, then sent from there.
 // If the provider is down, the booking still stands and the message is tried again.
-import { all, get, run, getSettings } from './db.js';
+import { REMOTE, all, get, run, getSettings } from './db.js';
+import { unit, tidy } from './store.js';
 import { dateLabel, timeLabel, toUtc } from './time.js';
 
 const env = process.env;
-export const publicUrl = () => (env.PUBLIC_URL || `http://localhost:${env.PORT || 3000}`).replace(/\/+$/, '');
+export const publicUrl = () => (env.PUBLIC_URL || (env.VERCEL_PROJECT_PRODUCTION_URL && `https://${env.VERCEL_PROJECT_PRODUCTION_URL}`) || `http://localhost:${env.PORT || 3000}`).replace(/\/+$/, '');
 const NEEDS = {
   'twilio-sms': ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM'],
   'twilio-whatsapp': ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM'],
@@ -15,7 +16,7 @@ export function providerState() {
   if (name === 'none') return { name, ready: false, reason: 'No WhatsApp or SMS provider is connected yet.' };
   if (!NEEDS[name]) return { name, ready: false, reason: `NOTIFY_PROVIDER "${name}" is not recognised.` };
   const missing = NEEDS[name].filter((k) => !env[k]);
-  return missing.length ? { name, ready: false, reason: `Missing in .env: ${missing.join(', ')}` } : { name, ready: true, reason: '' };
+  return missing.length ? { name, ready: false, reason: `Missing settings: ${missing.join(', ')}` } : { name, ready: true, reason: '' };
 }
 
 const when = (date, start) => `${dateLabel(date)} at ${timeLabel(start)}`;
@@ -52,7 +53,8 @@ export function notify(kind, b, extra = {}) {
        VALUES (?,?,?,?,?,?,?,?,?,?)`,
   b.id, kind, owner ? 'owner' : 'customer', to || '', body, JSON.stringify(vars), status,
   !to ? 'Add the owner mobile number in Settings.' : p.reason, extra.dedupe ?? null, Date.now());
-  if (status === 'queued') setImmediate(() => { deliver(); });
+  // On a serverless host, app.js sends once the booking is safely stored.
+  if (status === 'queued' && !REMOTE) setImmediate(() => { deliver(); });
 }
 
 /** The nearest reminder that is due. One that was already due when the customer booked is skipped. */
@@ -119,22 +121,28 @@ export async function deliver() {
   if (busy || !providerState().ready) return;
   busy = true;
   try {
-    for (let m; (m = get("SELECT * FROM messages WHERE status = 'queued' AND next_at <= ? ORDER BY id LIMIT 1", Date.now()));) {
-      const live = m.kind === 'reminder' && get('SELECT status, date, start_min FROM bookings WHERE id = ?', m.booking_id);
-      if (live && (live.status !== 'confirmed' || !m.dedupe.endsWith(`:${live.date}:${live.start_min}`))) {
-        run("UPDATE messages SET status = 'skipped', error = 'The appointment changed before this was sent.' WHERE id = ?", m.id);
-        continue;
-      }
-      run("UPDATE messages SET status = 'sending', attempts = attempts + 1 WHERE id = ?", m.id);
-      try {
-        await send(m);
-        run("UPDATE messages SET status = 'sent', error = '', sent_at = ? WHERE id = ?", Date.now(), m.id);
-      } catch (e) {
+    for (;;) {
+      // Marked as sending before it goes out, so two servers never send the same message.
+      const m = await unit(() => {
+        for (let x; (x = get("SELECT * FROM messages WHERE status = 'queued' AND next_at <= ? ORDER BY id LIMIT 1", Date.now()));) {
+          const live = x.kind === 'reminder' && get('SELECT status, date, start_min FROM bookings WHERE id = ?', x.booking_id);
+          if (!live || (live.status === 'confirmed' && x.dedupe.endsWith(`:${live.date}:${live.start_min}`))) {
+            run("UPDATE messages SET status = 'sending', attempts = attempts + 1, next_at = ? WHERE id = ?", Date.now(), x.id);
+            return x;
+          }
+          run("UPDATE messages SET status = 'skipped', error = 'The appointment changed before this was sent.' WHERE id = ?", x.id);
+        }
+        return null;
+      });
+      if (!m) break;
+      const error = await send(m).then(() => null, (e) => e);
+      await unit(() => {
+        if (!error) { run("UPDATE messages SET status = 'sent', error = '', sent_at = ? WHERE id = ?", Date.now(), m.id); return; }
         const attempts = m.attempts + 1;
-        const again = !e.permanent && attempts < 5;
+        const again = !error.permanent && attempts < 5;
         run('UPDATE messages SET status = ?, error = ?, next_at = ? WHERE id = ?',
-          again ? 'queued' : 'failed', e.message, Date.now() + 30000 * 4 ** (attempts - 1), m.id);
-      }
+          again ? 'queued' : 'failed', error.message, Date.now() + 30000 * 4 ** (attempts - 1), m.id);
+      });
     }
   } finally { busy = false; }
 }
@@ -143,14 +151,26 @@ export function resend(id) {
   const p = providerState();
   if (!p.ready) return p.reason;
   run("UPDATE messages SET status = 'queued', attempts = 0, next_at = 0, error = '' WHERE id = ? AND phone <> '' AND status IN ('failed','not_connected')", id);
-  deliver();
+  if (!REMOTE) deliver();
   return '';
 }
 
-export function startWorker() {
+const LOST = "UPDATE messages SET status = 'failed', error = 'The server stopped while sending. It may or may not have arrived.' WHERE status = 'sending' AND next_at <= ?";
+/** Reminders that are due, and anything still waiting to go out. */
+export async function tick() {
+  await unit(() => { queueReminders(); });
+  await deliver();
+}
+/** The daily scheduled job on a serverless host. */
+export async function daily() {
+  await unit(() => { run(LOST, Date.now() - 6e5); });
+  await tidy();
+  await tick();
+}
+export async function startWorker() {
+  const safe = () => tick().catch((e) => console.error('Reminder check failed:', e));
   // A message caught mid-send by a shutdown may have gone out, so it is left for the owner to resend.
-  run("UPDATE messages SET status = 'failed', error = 'The server stopped while sending. It may or may not have arrived.' WHERE status = 'sending'");
-  const tick = () => { try { queueReminders(); deliver(); } catch (e) { console.error('Reminder check failed:', e); } };
-  tick();
-  return setInterval(tick, 60000).unref();
+  await unit(() => { run(LOST, Date.now()); });
+  safe();
+  return setInterval(safe, 60000).unref();
 }

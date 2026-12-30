@@ -2,7 +2,11 @@
 import { rmSync } from 'node:fs';
 import path from 'node:path';
 const dir = path.resolve(import.meta.dirname, '../data-demo');
-rmSync(dir, { recursive: true, force: true });
+try { rmSync(dir, { recursive: true, force: true }); } catch {
+  console.error('The practice copy is already running. Open http://localhost:3100/admin, or close the other window first.');
+  process.exit(1);
+}
+delete process.env.TURSO_DATABASE_URL;
 Object.assign(process.env, { DATA_DIR: dir, PORT: process.env.DEMO_PORT || '3100', HOST: '127.0.0.1', NOTIFY_PROVIDER: 'none', LR7_NO_ENV_FILE: '1', PUBLIC_URL: `http://localhost:${process.env.DEMO_PORT || 3100}` });
 const { run, all, getSettings, putSetting } = await import('../server/db.js');
 const { createBooking, setStatus, slots, requestChange } = await import('../server/booking.js');

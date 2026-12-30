@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
-import path from 'node:path';
-import { all, get, run, tx, getSettings, putSetting, UPLOAD_DIR } from './db.js';
+import { all, get, run, tx, getSettings, putSetting } from './db.js';
+import { savePhoto } from './store.js';
 import { AppError, text, int, phone, email, createBooking, setStatus, reschedule, answerRequest, slots, bookingById } from './booking.js';
 import { providerState, resend, compose } from './notify.js';
 import { isDate, isTimezone, localNow } from './time.js';
@@ -108,11 +107,11 @@ const SETTINGS = {
 
 const MAGIC = { jpg: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff, png: (b) => b.subarray(0, 8).toString('hex') === '89504e470d0a1a0a', webp: (b) => b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP' };
 
-export function upload(buf) {
+export async function upload(buf) {
   const ext = Object.keys(MAGIC).find((k) => buf.length > 16 && MAGIC[k](buf));
   if (!ext) throw bad('Please choose a JPG, PNG or WebP photo.');
   const name = `${randomBytes(12).toString('hex')}.${ext}`;
-  writeFileSync(path.join(UPLOAD_DIR, name), buf);
+  await savePhoto(name, buf);
   return { url: `/uploads/${name}` };
 }
 

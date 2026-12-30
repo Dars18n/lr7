@@ -50,10 +50,10 @@ async function withForce(fn) {
 /* Sign-in */
 async function signIn() {
   $$('dialog').forEach((d) => d.close());
-  const { signedIn, setup } = await api('admin/session');
+  const { signedIn, setup, hosted } = await api('admin/session');
   if (signedIn) { start(); return; }
   app.className = 'login';
-  app.innerHTML = `<form><h1>${setup ? 'Set up your dashboard' : 'Salon dashboard'}</h1>${setup ? '<p>Choose the owner password. The setup code is in the file <b>data\\setup-code.txt</b> inside the project folder on the salon’s computer.</p><label>Setup code<input name="code" required autocomplete="off"></label>' : ''}
+  app.innerHTML = `<form><h1>${setup ? 'Set up your dashboard' : 'Salon dashboard'}</h1>${setup ? `<p>First enter the setup code. It is not a password: it is ${hosted ? 'the code you added as <b>SETUP_CODE</b> in your host’s settings' : 'the 10 letters and numbers saved in the file <b>data\\setup-code.txt</b> in the project folder on the salon’s computer'}. Then choose your own password.</p><label>Setup code<input name="code" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>` : ''}
     <label>${setup ? 'New password (at least 10 characters)' : 'Password'}<input name="password" type="password" required ${setup ? 'minlength="10" autocomplete="new-password"' : 'autocomplete="current-password"'}></label><button class="main">${setup ? 'Save and open' : 'Sign in'}</button><p class="err" role="alert"></p></form>`;
   $('form').onsubmit = async (e) => {
     e.preventDefault(); const f = e.target.elements;

@@ -6,13 +6,14 @@ import * as seed from './seed.js';
 export const ROOT = path.resolve(import.meta.dirname, '..');
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 export const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
-mkdirSync(UPLOAD_DIR, { recursive: true });
+/** True on hosts without a lasting disk, such as Vercel. The database below is then a copy in memory; see store.js. */
+export const REMOTE = Boolean(process.env.TURSO_DATABASE_URL);
+if (!REMOTE) mkdirSync(UPLOAD_DIR, { recursive: true });
 
-export const db = new DatabaseSync(path.join(DATA_DIR, 'salon.db'));
-db.exec(`
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-PRAGMA busy_timeout = 4000;
+export const db = new DatabaseSync(REMOTE ? ':memory:' : path.join(DATA_DIR, 'salon.db'));
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 4000;');
+export const TABLES = ['settings', 'hours', 'closures', 'categories', 'services', 'customers', 'bookings', 'requests', 'messages', 'gallery', 'reviews', 'faqs', 'sessions'];
+export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS hours (
   weekday INTEGER PRIMARY KEY, is_open INTEGER NOT NULL, open_min INTEGER NOT NULL,
@@ -55,7 +56,8 @@ CREATE TABLE IF NOT EXISTS reviews (
   status TEXT NOT NULL CHECK (status IN ('sample','waiting','published','hidden')), created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS faqs (id INTEGER PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, position INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
-`);
+`;
+db.exec(SCHEMA);
 
 const stmts = new Map();
 const prep = (sql) => {
@@ -64,9 +66,14 @@ const prep = (sql) => {
 };
 export const all = (sql, ...a) => prep(sql).all(...a);
 export const get = (sql, ...a) => prep(sql).get(...a);
-export const run = (sql, ...a) => prep(sql).run(...a);
+let journal = null;
+export const run = (sql, ...a) => { const r = prep(sql).run(...a); journal?.push([sql, a]); return r; };
 
 let depth = 0;
+/** One unit of work whose writes are also listed, so store.js can repeat them on the online database before they count. */
+export function record() { db.exec('BEGIN'); depth = 1; journal = []; }
+export const recorded = () => journal;
+export function finish(keep) { try { db.exec(keep ? 'COMMIT' : 'ROLLBACK'); } finally { depth = 0; journal = null; } }
 export function tx(fn) {
   if (depth) return fn();
   db.exec('BEGIN IMMEDIATE');
@@ -93,7 +100,8 @@ export const getPrivate = (key) => {
 export const putSetting = (key, value) =>
   run('INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, JSON.stringify(value));
 
-if (!getPrivate('seeded')) {
+export function seedAll() {
+  if (getPrivate('seeded')) return;
   tx(() => {
     const now = Date.now();
     seed.hours.forEach(([o, a, b], i) => run('INSERT INTO hours (weekday, is_open, open_min, close_min) VALUES (?,?,?,?)', i, o, a, b));
@@ -107,3 +115,4 @@ if (!getPrivate('seeded')) {
     putSetting('_seeded', true);
   });
 }
+if (!REMOTE) seedAll();
